@@ -1,0 +1,135 @@
+---
+title: "Şehirlerde sağlık hizmetlerine erişim"
+subtitle: "TidyTuesday · 29 Eylül 2026"
+author: "Zeynep"
+lang: tr
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    transition: none
+jupyter: python3
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{python}
+import sys
+from pathlib import Path
+import matplotlib.pyplot as plt
+import pandas as pd
+import seaborn as sns
+
+sys.path.insert(0, str(Path.cwd() / "src"))
+from ds import (
+    clean_data,
+    feature_engineering,
+    initial_summary,
+    load_data,
+    run_classification,
+    run_clustering,
+    run_regression,
+)
+from sklearn.metrics import classification_report
+
+raw = load_data()
+summary = initial_summary(raw)
+featured = feature_engineering(clean_data(raw))
+regression = run_regression(featured)
+classification = run_classification(featured)
+clustering = run_clustering(featured)
+class_scores = classification_report(
+    classification["y_true"], classification["y_pred"],
+    labels=["low", "medium", "high"], output_dict=True, zero_division=0,
+)
+sns.set_theme(style="whitegrid")
+```
+
+## Neden bu konu?
+
+- Sağlık hizmetine coğrafi yakınlık kentler arasında değişiyor.
+- Yakınlık; nüfus, gelir, alan ve tesis dağılımıyla ilişkili olabilir.
+- **Uyarı:** 1 km yakınlık, erişilebilir veya kaliteli hizmet anlamına gelmez.
+
+::: notes
+Merhaba. Bu sunumda dünya genelindeki kentlerde hastane ve eczanelere coğrafi yakınlığı inceliyorum. Sağlık hizmetine yakın olmak önemli bir erişim boyutu; ancak yolculuk süresi, hizmet kapasitesi, ücret ve kaliteyi tek başına anlatmıyor. Bu nedenle sonuçları “sağlık hizmetine tam erişim” değil, ölçülen 1 kilometrelik yakınlık olarak yorumluyorum.
+:::
+
+## Veri seti
+
+- `{python} summary["n_rows"]` kentsel alan, `{python} summary["n_cols"]` değişken
+- Kaynak: Avrupa Komisyonu JRC, GHS-UCDB; TidyTuesday 2026-09-29
+- Nüfus, alan, gelir grubu, bölge, tesis sayısı ve 1 km erişim göstergeleri
+- Gözlenen hastane erişim payı: `{python} int(raw["HL_SHP_HOS_2025"].notna().sum())` kent
+
+::: notes
+Veri, TidyTuesday’in 29 Eylül 2026 haftasından ve Avrupa Komisyonu Ortak Araştırma Merkezi’nin GHS-UCDB veritabanından geliyor. Toplam 11.422 kentsel alan ve 17 değişken bulunuyor. Değişkenler nüfus, alan, gelir grubu, BM bölgesi ve hastane/eczane göstergelerini kapsıyor. Tesis sayımları 2024, bazı erişim ölçümleri 2025 tarihli; bu zaman farkını analiz sınırlılığı olarak not ediyorum.
+:::
+
+## Araştırma soruları ve yöntem
+
+- **RQ1:** Nüfus, alan, gelir, bölge ve kayıtlı altyapı hastane erişim payını ne ölçüde tahmin eder?
+- **Regresyon:** doğrusal model; R² ve RMSE ile değerlendirme.
+- **RQ2:** Kentler sağlık altyapısı ve erişim bakımından nasıl gruplar oluşturur?
+- **Sınıflandırma + kümeleme:** düşük/orta/yüksek erişim; GMM kümeleri.
+
+::: notes
+İlk soruda nüfus, alan, gelir grubu, coğrafi bölge ve kaydedilmiş tesis arzıyla hastane erişim oranının ne kadar tahmin edilebildiğini soruyorum. İkinci soruda erişim sınıflarını ve altyapı/erişim benzerliğine göre kent kümelerini inceliyorum. Tüm modeller `ds.py` içindeki tekrar üretilebilir fonksiyonlardan çalışıyor; hedefle matematiksel olarak iç içe olan hastaneye yakın nüfus sayısını özelliklerden çıkardım.
+:::
+
+## Veri kapsamı ve dağılım
+
+```{python}
+fig, ax = plt.subplots(figsize=(8, 4.5))
+sns.histplot(featured["HL_SHP_HOS_2025"].dropna(), bins=30, color="#4C78A8", ax=ax)
+ax.set_xlabel("Hastaneye 1 km içinde erişen nüfus (%)")
+ax.set_ylabel("Kent sayısı")
+fig.tight_layout()
+```
+
+::: notes
+Histogram, hastaneye bir kilometre içinde erişen nüfus payının yalnızca gözlemi bulunan kentlerini gösteriyor. Bu gösterge kentler arasında geniş farklılıklar içeriyor. Model testinde amaç tam erişimi öngörmek değil, bu ölçülen payla ilişkili sinyali değerlendirmek. Gelir ve arz değişkenlerini de birlikte inceleyerek tek bir göstergenin aşırı yorumlanmasını önlüyorum.
+:::
+
+## Veri kalitesi
+
+```{python}
+miss = pd.Series(summary["missing_by_column"]).sort_values().tail(8).reset_index()
+miss.columns = ["Değişken", "Eksik gözlem"]
+fig, ax = plt.subplots(figsize=(8, 4.5))
+sns.barplot(data=miss, x="Eksik gözlem", y="Değişken", color="#E45756", ax=ax)
+ax.set_xlabel("Eksik gözlem sayısı")
+ax.set_ylabel("")
+fig.tight_layout()
+```
+
+- Eksik tesis kaydı, tesis yokluğu anlamına gelmez.
+- Eksikler medyanla doldurulacak; eksiklik bayrakları korunacak.
+
+::: notes
+Eksik değer grafiği, özellikle bazı eczane ölçümlerinin kapsamının zayıf olduğunu gösteriyor. Boş kayıt “orada tesis yok” demek değildir; veri toplama veya haritalama eksiğini yansıtabilir. Eksik sağlık sayımlarını sıfır yapmadım. Modeller sayısal boşlukları eğitim verisinin medyanıyla tamamlıyor ve eksiklik bayraklarını da kullanıyor. Böylece imputasyonu gözlenmiş tesis değeri gibi sunmuyoruz.
+:::
+
+## Model sonuçları
+
+- **Regresyon:** $R^2$ = `{python} f"{regression['r2']:.2f}"`; RMSE = `{python} f"{regression['rmse']:.1f}"` yüzde puan.
+- **Sınıflandırma:** doğruluk = `{python} f"{classification['accuracy']:.2f}"`; makro F1 = `{python} f"{classification['f1']:.2f}"`; ROC-AUC = `{python} f"{classification['roc_auc']:.2f}"`.
+- Orta erişim sınıfı recall = `{python} f"{class_scores['medium']['recall']:.2f}"`; en çok karışan sınıf budur.
+- **Kümeleme:** BIC, k = `{python} clustering["k"]` değerini seçti (adaylar 2–10); seçim üst sınırda olduğundan küme sayısı belirsizdir.
+
+::: notes
+Öneri 14 Aralık 2026’da onaylandı; bu metrikler onay sonrası test ayrımından hesaplandı. Regresyonda R-kare 0,57, RMSE 13,59 yüzde puan; model yararlı bir sinyal taşıyor ama hata da kayda değer. Sınıflandırmada doğruluk yaklaşık yüzde 69, makro F1 0,69 ve ROC-AUC 0,86. Orta erişim sınıfı recall’ı yaklaşık 0,58 ile düşük ve karışıklık matrisi en çok bu sınıfın karıştırıldığını gösteriyor. Kümelemede BIC, 2–10 aday aralığında 10 bileşeni seçti. Bu üst sınırda kaldığı için kesin veya doğal bir kent grubu sayısı olduğunu iddia etmiyorum.
+:::
+
+## Sınırlılıklar ve sorumlu kullanım
+
+- 1 km tamponu seyahat süresini, kapasiteyi, kaliteyi veya maliyeti ölçmez.
+- Eksiklikler coğrafya ve gelir grubuna göre yanlı olabilir.
+- Bulgular ilişkisel ve betimleyicidir; kaynak tahsisinde tek başına kullanılmamalıdır.
+- Sonraki adım: ülke bazlı doğrulama, ağ tabanlı seyahat süresi ve küme duyarlılığı.
+
+::: notes
+Bu sonuçlar gözlemsel ve betimleyici. Eksik haritalama bazı bölgeleri daha kötü hizmet alıyormuş gibi gösterebilir; 1 kilometre tamponu da gerçek seyahat ve hizmet kalitesini ölçmüyor. Modeller klinik yeri veya kaynak kesme kararlarında tek başına kullanılmamalıdır. Bir sonraki adım, ülke bazlı mekânsal doğrulama ve yol ağına dayalı seyahat süresi ile tesis kapasitesi verilerini eklemek. Teşekkür ederim.
+:::

@@ -1,0 +1,184 @@
+---
+title: "Kentsel Alanlarda Sağlık Hizmetlerine Erişim: Analiz ve Görselleştirme"
+author: "Zeynep"
+date: today
+lang: tr
+format:
+  html:
+    toc: true
+    embed-resources: true
+    fig-width: 8
+    fig-height: 5
+jupyter: python3
+execute:
+  warning: false
+  message: false
+---
+
+```{python}
+#| echo: false
+import sys
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import seaborn as sns
+
+sys.path.insert(0, str(Path.cwd() / "src"))
+from ds import clean_data, feature_engineering, initial_summary, load_data
+
+sns.set_theme(style="whitegrid", context="notebook")
+raw = load_data()
+summary = initial_summary(raw)
+cleaned = clean_data(raw)
+featured = feature_engineering(cleaned)
+```
+
+# Veri seti ve keşifsel analiz
+
+Bu analiz, TidyTuesday’in **29 Eylül 2026** haftasında yayımlanan *Health Metrics in Urban Centres Worldwide* veri setini inceler. Veri, Avrupa Komisyonu Ortak Araştırma Merkezi’nin GHS-UCDB kentsel merkezler veritabanının sağlık temalı kesitidir. Yükleme, temizlik, özellik üretimi ve modeller `src/ds.py` içindeki fonksiyonlardadır; bu dosya yalnızca onları çağırır ve sonuçları görselleştirir.
+
+```{python}
+pd.DataFrame({
+    "Gösterge": ["Ham satır", "Değişken", "Yinelenen satır", "Eksik hücre"],
+    "Değer": [summary["n_rows"], summary["n_cols"], summary["n_duplicates"], summary["missing_total"]],
+})
+```
+
+## Eksik değerler
+
+```{python}
+#| fig-cap: "Ham veri dosyasındaki sütunlara göre eksik gözlem sayısı."
+missing = pd.Series(summary["missing_by_column"]).sort_values().reset_index()
+missing.columns = ["Değişken", "Eksik gözlem"]
+fig, ax = plt.subplots(figsize=(8, 6))
+sns.barplot(data=missing, x="Eksik gözlem", y="Değişken", color="#4C78A8", ax=ax)
+ax.set_xlabel("Eksik gözlem sayısı")
+ax.set_ylabel("")
+fig.tight_layout()
+```
+
+Eksik sağlık ölçümü, tesis bulunmadığını kanıtlamaz; haritalama veya veri kapsamı eksikliğini de gösterebilir. Bu nedenle eksik ölçümler özellik üretiminde sıfıra çevrilmez. Modellerin sayısal girdileri eğitim verisinde medyanla tamamlanır ve eksiklik göstergeleri ayrı değişkenler olarak tutulur. Kümeleme de aynı eksiklik bayraklarını kullanır.
+
+## Hastaneye erişim dağılımı
+
+```{python}
+#| fig-cap: "Kentsel alan nüfusunun 1 km içinde hastaneye erişen bölümünün dağılımı."
+fig, ax = plt.subplots()
+sns.histplot(featured["HL_SHP_HOS_2025"].dropna(), bins=30, color="#4C78A8", ax=ax)
+ax.set_xlabel("Hastaneye 1 km içinde erişen nüfus (%)")
+ax.set_ylabel("Kentsel alan sayısı")
+fig.tight_layout()
+```
+
+## Gelir grubuna göre erişim
+
+```{python}
+#| fig-cap: "Gelir gruplarına göre hastaneye erişim payı; kutular medyanı ve çeyrekler arası aralığı gösterir."
+income_labels = {
+    "Low income": "Düşük gelir", "Lower Middle": "Orta-alt gelir",
+    "Upper Middle": "Orta-üst gelir", "High income": "Yüksek gelir",
+}
+income_order = ["Düşük gelir", "Orta-alt gelir", "Orta-üst gelir", "Yüksek gelir"]
+plot_df = featured.dropna(subset=["HL_SHP_HOS_2025", "GC_DEV_WIG_2025"]).copy()
+plot_df["Gelir grubu"] = plot_df["GC_DEV_WIG_2025"].map(income_labels)
+fig, ax = plt.subplots()
+sns.boxplot(data=plot_df, x="Gelir grubu", y="HL_SHP_HOS_2025", order=income_order, color="#72B7B2", ax=ax)
+ax.set_xlabel("Dünya Bankası gelir grubu")
+ax.set_ylabel("Hastaneye erişim payı (%)")
+fig.tight_layout()
+```
+
+## Değişken ilişkileri
+
+```{python}
+#| fig-cap: "Modelleme değişkenleri ve hastane erişim payı arasındaki Pearson korelasyonları."
+corr_cols = [
+    "log_population", "log_area_km2", "population_density",
+    "hospitals_per_100k", "pharmacies_per_100k", "hospital_density_km2",
+    "HL_SHP_HOS_2025",
+]
+corr = featured[corr_cols].corr()
+fig, ax = plt.subplots(figsize=(8, 6))
+sns.heatmap(corr, annot=True, fmt=".2f", cmap="vlag", center=0, ax=ax)
+fig.tight_layout()
+```
+
+Nüfus ve alan ölçekleri çarpık olduğundan modeller log dönüşümlerini kullanır. Korelasyon, tek başına neden-sonuç ilişkisi veya model performansı anlamına gelmez.
+
+# Modelleme
+
+> **Öneri onayı:** Öğretim elemanı onayı 14 Aralık 2026 tarihinde alındı; model sonuçları bu onay sonrasında üretilmiştir.
+
+```{python}
+#| eval: true
+from ds import run_classification, run_clustering, run_regression
+from IPython.display import display
+from sklearn.metrics import classification_report
+
+regression = run_regression(featured)
+classification = run_classification(featured)
+clustering = run_clustering(featured)
+display(pd.DataFrame({
+    "Görev": ["Regresyon", "Sınıflandırma", "Kümeleme"],
+    "Ölçütler": [
+        f"R²={regression['r2']:.3f}; RMSE={regression['rmse']:.2f}",
+        f"Doğruluk={classification['accuracy']:.3f}; makro F1={classification['f1']:.3f}; ROC-AUC={classification['roc_auc']:.3f}",
+        f"k={clustering['k']}; BIC={clustering['bic']:.1f}; CH={clustering['calinski_harabasz']:.1f}",
+    ],
+}))
+display(pd.DataFrame(classification_report(classification["y_true"], classification["y_pred"], labels=["low", "medium", "high"], output_dict=True, zero_division=0)).T.round(3))
+
+cluster_summary = featured[["HL_SHP_HOS_2025", "HL_SHP_PHA_2025"]].copy()
+cluster_summary["Küme"] = clustering["labels"]
+cluster_summary = cluster_summary.groupby("Küme").agg(
+    Kent=("HL_SHP_HOS_2025", "size"),
+    Hastane_erisimi_ort=("HL_SHP_HOS_2025", "mean"),
+    Eczane_erisimi_ort=("HL_SHP_PHA_2025", "mean"),
+    Hastane_erisimi_eksik=("HL_SHP_HOS_2025", lambda x: x.isna().mean()),
+    Eczane_erisimi_eksik=("HL_SHP_PHA_2025", lambda x: x.isna().mean()),
+).round(3)
+display(cluster_summary)
+
+fig, axes = plt.subplots(2, 2, figsize=(12, 9))
+axes[0, 0].scatter(regression["y_true"], regression["y_pred"], alpha=0.35, s=16)
+diagonal = [min(regression["y_true"].min(), regression["y_pred"].min()), max(regression["y_true"].max(), regression["y_pred"].max())]
+axes[0, 0].plot(diagonal, diagonal, color="black")
+axes[0, 0].set(title="Gerçek ve tahmin edilen hastane erişimi", xlabel="Gerçek (%)", ylabel="Tahmin (%)")
+
+order = ["low", "medium", "high"]
+confusion = pd.crosstab(pd.Categorical(classification["y_true"], categories=order), pd.Categorical(classification["y_pred"], categories=order))
+sns.heatmap(confusion, annot=True, fmt="d", cmap="Blues", ax=axes[0, 1])
+axes[0, 1].set(title="Sınıflandırma karışıklık matrisi", xlabel="Tahmin", ylabel="Gerçek")
+
+bic_table = pd.DataFrame({"k": list(clustering["bic_by_k"]), "BIC": list(clustering["bic_by_k"].values())})
+sns.lineplot(data=bic_table, x="k", y="BIC", marker="o", ax=axes[1, 0])
+axes[1, 0].set(title="Küme sayısı seçimi", xlabel="Küme sayısı (k)", ylabel="BIC")
+
+cluster_data = clustering["features"].copy()
+cluster_data["Küme"] = clustering["labels"].astype(str)
+sns.scatterplot(data=cluster_data, x="log_hospitals_per_100k", y="hospital_access_share", hue="Küme", alpha=0.45, s=18, ax=axes[1, 1])
+axes[1, 1].set(title="GMM kümeleri: hastane arzı ve erişim", xlabel="log(1 + 100 bin kişi başına hastane)", ylabel="Hastane erişim payı (%)")
+fig.tight_layout()
+```
+
+## Regresyon
+
+Hedef değişken `HL_SHP_HOS_2025`, kentsel alan nüfusunun hastaneye 1 km içinde erişen yüzdesidir. Özellikler nüfus ve alan ölçeği, yoğunluk, gelir, bölge, tesis arzı ve eksiklik göstergeleridir. `HL_POP_HOS_2025` hedefle doğrudan ilişkili olduğu için özelliklere alınmaz. Model, sabit tohumla %80 eğitim ve %20 test ayrımı kullanır.
+
+Test kümesindeki `{python} f"{regression['n_test']:,}"` kent için $R^2$ `{python} f"{regression['r2']:.3f}"`, RMSE `{python} f"{regression['rmse']:.2f}"` yüzde puandır. Gerçek-tahmin grafiği uyumun orta değerlerde daha iyi, uçlarda daha zayıf olup olmadığını incelemeye yarar; RMSE tipik hata büyüklüğünü özetler ama tek başına modelin tüm gruplarda eşit performans gösterdiğini kanıtlamaz.
+
+## Sınıflandırma
+
+Erişim sınıfları düşük (<%20), orta (%20–%50, sınırlar dahil) ve yüksek (>%50) olarak tanımlanır. Sınıf ağırlıklı lojistik regresyon ve tabakalı test ayrımı kullanılır. Test doğruluğu `{python} f"{classification['accuracy']:.3f}"`, makro F1 `{python} f"{classification['f1']:.3f}"` ve ROC-AUC `{python} f"{classification['roc_auc']:.3f}"` olmuştur. Karışıklık matrisi orta sınıfın daha sık karıştırıldığını gösterir; bu nedenle genel doğruluk tek başına yeterli değerlendirme değildir.
+
+## Kümeleme
+
+Kümeleme; log nüfus, log alan, log kişi başına tesis arzı, erişim payları ve hastane/eczane ölçümlerinin kapsama bayraklarını kullanır. Ortak kovaryanslı Gauss karışım modelleri $k=2,\ldots,10$ için BIC ile karşılaştırılır. En düşük BIC, k = `{python} clustering["k"]` için elde edilmiştir; Calinski–Harabasz skoru aynı k ile K-ortalama bölümlendirmesinden raporlanır. Seçim aralığın üst sınırında olduğundan küme sayısı kararlı bir doğal kategori olarak yorumlanmamalıdır. Küme özeti, kümelerin ölçüm kapsamı bakımından ayrışabildiğini gösterir.
+
+# Sınırlılıklar ve sorumlu yorumlama
+
+Hastane sayımları 2024, bazı erişim ölçümleri 2025 yılına aittir. Bir kilometrelik coğrafi yakınlık gerçek seyahat süresini, tesis kapasitesini, hizmet kalitesini veya ücretliliği ölçmez. Eksik haritalama belirli gelir ve bölgelerde yoğunlaşabilir. Bu nedenle sonuçlar ilişkiseldir; klinik yeri belirlemek veya bir kentin hizmet hakkını azaltmak için tek başına kullanılmamalıdır.
+
+Sonuçlar tahmin ve sınıflandırma görevlerinde kullanılabilir sinyal bulunduğunu, ancak erişim ölçümünün belirsizliklerini ortadan kaldırmadığını gösterir. Küme sayısı aday aralığına duyarlı olduğu için bu gruplar keşifsel kabul edilmelidir. Bulgular klinik konumlandırması veya kaynak tahsisi için tek başına kullanılmamalıdır.

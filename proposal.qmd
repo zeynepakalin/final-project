@@ -1,0 +1,285 @@
+---
+title: "Proje Önerisi"
+subtitle: "Dünya Genelindeki Kentsel Alanlarda Sağlık Göstergeleri"
+author: "Zeynep"
+date: today
+lang: tr
+format:
+  html:
+    toc: true
+    toc-title: "İçindekiler"
+    embed-resources: true
+    fig-width: 8
+    fig-height: 4.8
+jupyter: python3
+execute:
+  warning: false
+  message: false
+---
+
+```{python}
+#| echo: false
+import sys
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import pandas as pd
+import seaborn as sns
+
+sys.path.insert(0, str(Path.cwd() / "src"))
+from ds import clean_data, feature_engineering, initial_summary, load_data
+
+sns.set_theme(style="whitegrid", context="notebook")
+
+raw = load_data()
+summary = initial_summary(raw)
+cleaned = clean_data(raw)
+featured = feature_engineering(cleaned)
+n_hospital_access = int(raw["HL_SHP_HOS_2025"].notna().sum())
+n_pharmacy_access = int(raw["HL_SHP_PHA_2025"].notna().sum())
+n_income_missing = int(raw["GC_DEV_WIG_2025"].isna().sum())
+n_name_missing = int(raw["GC_UCN_MAI_2025"].isna().sum())
+
+INCOME_LABELS = {
+    "Low income": "Düşük gelir",
+    "Lower Middle": "Orta-alt gelir",
+    "Upper Middle": "Orta-üst gelir",
+    "High income": "Yüksek gelir",
+}
+INCOME_ORDER = ["Düşük gelir", "Orta-alt gelir", "Orta-üst gelir", "Yüksek gelir"]
+REGION_LABELS = {
+    "Eastern and South-Eastern Asia": "Doğu ve Güneydoğu Asya",
+    "Central and Southern Asia": "Orta ve Güney Asya",
+    "Sub-Saharan Africa": "Sahraaltı Afrika",
+    "Europe": "Avrupa",
+    "Latin America and the Caribbean": "Latin Amerika ve Karayipler",
+    "Northern Africa and Western Asia": "Kuzey Afrika ve Batı Asya",
+    "Northern America": "Kuzey Amerika",
+    "Australia and New Zealand": "Avustralya ve Yeni Zelanda",
+    "Oceania": "Okyanusya",
+}
+
+plot_df = featured.copy()
+plot_df["gelir_grubu"] = plot_df["GC_DEV_WIG_2025"].map(INCOME_LABELS)
+plot_df["bolge"] = plot_df["GC_DEV_USR_2025"].map(REGION_LABELS)
+```
+
+## Veri seti
+
+Bu projede TidyTuesday’in **29 Eylül 2026** haftasında yayımlanan **Health metrics in urban centres worldwide** (Dünya genelindeki kentsel alanlarda sağlık göstergeleri) veri seti kullanılacaktır.
+
+- TidyTuesday sayfası: <https://github.com/rfordatascience/tidytuesday/tree/main/data/2026/2026-09-29>
+- CSV: <https://raw.githubusercontent.com/rfordatascience/tidytuesday/main/data/2026/2026-09-29/health.csv>
+
+Tablo, Avrupa Komisyonu Ortak Araştırma Merkezi’nin (JRC) **Küresel İnsan Yerleşimleri Katmanı Kentsel Merkezler Veritabanı (GHS-UCDB R2024A)** çalışmasının sağlık temalı bir kesitidir. `{python} summary["n_rows"]` kalite kontrolünden geçmiş kentsel alan ve `{python} summary["n_cols"]` değişken vardır. Değişkenler konum, nüfus, yüzölçümü, Dünya Bankası gelir grubu, BM Sürdürülebilir Kalkınma bölgesi, hastane ve eczane sayıları, yoğunluklar, kişi başına arz ve 1 km içinde hastane veya eczaneye yakın yaşayan nüfus payını kapsar.
+
+```{python}
+#| echo: false
+preview_cols = {
+    "GC_UCN_MAI_2025": "Kentsel alan",
+    "GC_CNT_GAD_2025": "Ülke",
+    "GC_POP_TOT_2025": "Nüfus (2025)",
+    "GC_DEV_WIG_2025": "Gelir grubu",
+    "HL_SHP_HOS_2025": "Hastane erişim payı (%)",
+}
+preview = raw[list(preview_cols)].head().rename(columns=preview_cols)
+preview
+```
+
+`data/health.csv` dosyasında **`{python} summary["n_rows"]` satır** ve **`{python} summary["n_cols"]` sütun** vardır. Yinelenen satır sayısı **`{python} summary["n_duplicates"]`** tir. Hastaneye erişim payı **`{python} n_hospital_access`** kentte, eczaneye erişim payı yalnızca **`{python} n_pharmacy_access`** kentte gözlenmiştir. Hastane sayısı `{python} summary["missing_by_column"]["HL_FCL_HOS_2024"]` kayıtta, eczane sayısı `{python} summary["missing_by_column"]["HL_FCL_PHA_2024"]` kayıtta eksiktir. Gelir grubu **`{python} n_income_missing`** kentte boştur. Bu boşluklar, EDA aksi yönde gerekçe sunana kadar **sıfır tesis** olarak kodlanmayacak; veri kalitesi göstergesi olarak tutulacaktır.
+
+## Neden bu veri seti?
+
+Tablo, kent yapısı, gelir ve sağlık hizmetine erişimin kesişiminde durur. Sayısal bir sonuç değişkeni (`HL_SHP_HOS_2025`), kategorik değişkenler (gelir grubu ve bölge) ve regresyon ile sınıflandırma için yeterli sayıda gözlenmiş hastane erişim kaydı vardır. Kümeleme, kentlerin yalnızca gelir etiketlerine göre değil, altyapı ve erişim benzerliklerine göre de gruplanıp gruplanmadığını araştırır. Eksik veri deseni de anlamlıdır: eczane göstergeleri hastane göstergelerinden çok daha seyrek ölçülmüştür. Bu veri, dersin istediği türden dağınık açık veriye örnektir.
+
+## Araştırma soruları
+
+1. **Erişim tahmini.** Nüfus, yüzölçümü, gelir grubu, bölge ve kayıtlı hastane/eczane arzı, kentsel alan nüfusunun 1 km içinde hastaneye yaşayan payını ne kadar iyi öngörür?
+2. **Erişim rejimleri.** Kentler düşük / orta / yüksek hastane erişimi gruplarına ayrılıyor mu ve denetsiz kümeler altyapı–erişim özelliklerinden benzer bir yapı çıkarıyor mu?
+
+Dış tablo birleştirilmeyecektir. Türetilen tüm değişkenler bu tek TidyTuesday haftasından üretilecektir.
+
+## Veri metrikleri ve görseller
+
+Aşağıdaki özet ve grafikler ham dosyanın boyutunu, eksik değerlerini, kentlerin gelir ve bölge dağılımını ve hastane erişimini gösterir. Modelleme `src/ds.py` içindedir; bu bölüm keşif amaçlıdır.
+
+```{python}
+#| echo: false
+pd.DataFrame(
+    {
+        "Metrik": [
+            "Satır (kentsel alan)",
+            "Sütun",
+            "Yinelenen satır",
+            "Eksik hücre (toplam)",
+            "Hastane erişim payı gözlenen",
+            "Eczane erişim payı gözlenen",
+            "Hastane sayısı eksik",
+            "Eczane sayısı eksik",
+            "Gelir grubu eksik",
+            "Kent adı eksik",
+        ],
+        "Değer": [
+            summary["n_rows"],
+            summary["n_cols"],
+            summary["n_duplicates"],
+            summary["missing_total"],
+            n_hospital_access,
+            n_pharmacy_access,
+            summary["missing_by_column"]["HL_FCL_HOS_2024"],
+            summary["missing_by_column"]["HL_FCL_PHA_2024"],
+            n_income_missing,
+            n_name_missing,
+        ],
+    }
+)
+```
+
+```{python}
+#| fig-cap: "Ham veride sütunlara göre eksik satır sayısı. Eczane göstergeleri hastane göstergelerinden belirgin biçimde daha boştur."
+missing = (
+    pd.Series(summary["missing_by_column"])
+    .sort_values(ascending=True)
+    .reset_index()
+)
+missing.columns = ["sutun", "n_eksik"]
+fig, ax = plt.subplots(figsize=(8, 5.5))
+sns.barplot(data=missing, x="n_eksik", y="sutun", color="#4C78A8", ax=ax)
+ax.set_xlabel("Eksik satır sayısı")
+ax.set_ylabel("")
+fig.tight_layout()
+```
+
+```{python}
+#| fig-cap: "Dünya Bankası gelir gruplarına göre kentsel alan sayısı."
+income_counts = (
+    plot_df["gelir_grubu"]
+    .value_counts()
+    .reindex(INCOME_ORDER)
+    .dropna()
+    .reset_index()
+)
+income_counts.columns = ["gelir_grubu", "n"]
+fig, ax = plt.subplots()
+sns.barplot(data=income_counts, x="gelir_grubu", y="n", color="#72B7B2", ax=ax)
+ax.set_xlabel("Gelir grubu")
+ax.set_ylabel("Kentsel alan sayısı")
+ax.tick_params(axis="x", rotation=12)
+fig.tight_layout()
+```
+
+```{python}
+#| fig-cap: "BM Sürdürülebilir Kalkınma bölgelerine göre kentsel alan sayısı."
+region_counts = (
+    plot_df["bolge"].value_counts().sort_values(ascending=True).reset_index()
+)
+region_counts.columns = ["bolge", "n"]
+fig, ax = plt.subplots(figsize=(8, 5))
+sns.barplot(data=region_counts, x="n", y="bolge", color="#E45756", ax=ax)
+ax.set_xlabel("Kentsel alan sayısı")
+ax.set_ylabel("")
+fig.tight_layout()
+```
+
+```{python}
+#| fig-cap: "Hastaneye 1 km mesafede yaşayan nüfus payının dağılımı (gözlenen kayıtlar)."
+fig, ax = plt.subplots()
+sns.histplot(
+    plot_df["HL_SHP_HOS_2025"].dropna(),
+    bins=30,
+    color="#4C78A8",
+    ax=ax,
+)
+ax.set_xlabel("Hastane erişim payı (%)")
+ax.set_ylabel("Kentsel alan sayısı")
+fig.tight_layout()
+```
+
+```{python}
+#| fig-cap: "Gelir grubuna göre hastane erişim payı. Medyan yükselir ama gruplar içindeki yayılım büyüktür."
+box_df = plot_df.dropna(subset=["HL_SHP_HOS_2025", "gelir_grubu"])
+fig, ax = plt.subplots()
+sns.boxplot(
+    data=box_df,
+    x="gelir_grubu",
+    y="HL_SHP_HOS_2025",
+    order=INCOME_ORDER,
+    color="#F58518",
+    ax=ax,
+)
+ax.set_xlabel("Gelir grubu")
+ax.set_ylabel("Hastane erişim payı (%)")
+ax.tick_params(axis="x", rotation=12)
+fig.tight_layout()
+```
+
+```{python}
+#| fig-cap: "Kişi başına hastane arzı ile hastane erişim payı (gözlenen kayıtlar). İlişki pozitif ama gürültülüdür."
+scatter_df = plot_df.dropna(subset=["HL_SHP_HOS_2025", "hospitals_per_100k"])
+fig, ax = plt.subplots()
+sns.scatterplot(
+    data=scatter_df,
+    x="hospitals_per_100k",
+    y="HL_SHP_HOS_2025",
+    hue="gelir_grubu",
+    hue_order=INCOME_ORDER,
+    alpha=0.35,
+    s=18,
+    ax=ax,
+)
+ax.set_xlabel("100 bin kişi başına hastane")
+ax.set_ylabel("Hastane erişim payı (%)")
+ax.legend(title="Gelir grubu", bbox_to_anchor=(1.02, 1), loc="upper left")
+fig.tight_layout()
+```
+
+Grafikler üç noktayı netleştirir: (1) eczane alanı büyük ölçüde eksiktir, (2) erişim payı 0–100 aralığında sağa çarpıktır, (3) yüksek gelir daha yüksek erişimle birlikte gider ama örtüşme fazladır. Bu yüzden tek başına gelir grubu sınıflandırma veya kümeleme için yeterli bir etiket değildir.
+
+## Soruları yanıtlama planı
+
+### Soru 1 — regresyon
+
+- **Sonuç:** `HL_SHP_HOS_2025` (hastaneye 1 km mesafede yaşayan nüfus payı, 0–100).
+- **Yordayıcılar:** logaritmik nüfus ve alan, nüfus yoğunluğu, 100 bin kişi başına hastane ve eczane sayısı, kilometrekare başına tesis yoğunlukları, eczane erişim payı, eksik veri göstergeleri, sıralı gelir grubu ve BM bölgesi. Eksik sağlık ölçümleri sıfır kabul edilmeyecek; eğitim verisinde medyan ile doldurulacak ve eksiklik bayrakları ayrı özellik olarak korunacaktır.
+- **Sızıntıyı önlemek için dışarıda bırakılanlar:** `HL_POP_HOS_2025` (1 km içindeki nüfus sayısı) ve sonuçtan türetilen erişim sınıfı.
+- **Türetilen değişkenler:** `log_population`, `log_area_km2`, `population_density`, `hospitals_per_100k`, `pharmacies_per_100k`, `hospital_data_missing`, `pharmacy_data_missing`, `income_ordinal`.
+- **Yöntem:** sabit rastgele tohumla 80/20 eğitim/test ayrımı ve `src/ds.py` içinde doğrusal regresyon; başarı ölçütleri belirleme katsayısı ($R^2$) ve karekök ortalama kare hata (RMSE).
+- **Örneklem:** temizleme sonrası hastane erişim payı dolu olan kentler.
+
+### Soru 2 — sınıflandırma ve kümeleme
+
+- **Sınıflandırma sonucu:** `hospital_access_class` — düşük ($<20\%$), orta ($20$–$50\%$, sınırlar dahil), yüksek ($>50\%$).
+- **Sınıflandırma yöntemi:** tabakalı eğitim/test ayrımı ve sınıf ağırlıklı lojistik regresyon. Ölçütler: doğruluk, makro F1 ve her sınıfı diğerlerine karşı değerlendiren ROC-AUC.
+- **Kümeleme özellikleri:** log nüfus, log alan, log dönüşümlü 100 bin kişi başına hastane/eczane, erişim payları ve sağlık ölçümlerinin kapsama bayrakları. Eksik sayısal değerler medyanla doldurulur.
+- **Kümeleme yöntemi:** $k \in \{2,\ldots,10\}$ için ortak kovaryanslı Gauss karışım modelleri; en düşük BIC seçilir. Aynı $k$ değerindeki k-ortalama bölümlemesi için Calinski–Harabasz raporlanır. K aralığının üst sınırındaki seçim duyarlılık olarak tartışılacaktır.
+- **Beklenti:** Grupların hem hizmet arzı/erişimi hem de ölçüm kapsamı bakımından farklılaşması olasıdır; eksik veriler sıfır hizmet diye yorumlanmayacaktır.
+
+## Modelleme görevleri
+
+| Görev | Hedef / yapı | Neden anlamlı |
+|------|--------------------|----------------------|
+| Regresyon | `HL_SHP_HOS_2025` | Yakın-hastane erişiminin büyüklük, gelir ve kayıtlı arzla ne kadar birlikte gittiğini ölçer. |
+| Sınıflandırma | düşük / orta / yüksek erişim | Sürekli payı, hizmet açığı açısından yorumlanabilir bir karara çevirir. |
+| Kümeleme | altyapı + erişim özellikleri | Gelir etiketlerinin ampirik erişim rejimleriyle aynı şey olup olmadığını kontrol eder. |
+
+## Etik riskler
+
+Tesis katmanı coğrafi veri entegrasyonundan gelir; sağlık sisteminin tam sayımı değildir. Eksik hastane veya eczane, dijital haritalamanın zayıf olduğu yerlerde daha olasıdır. Model **eksik kaydı** **tesis yokluğu** sanabilir. Düşük gelirli ve az haritalanmış bölgeler, gerçekte olduğundan daha az hizmet almış görünebilir.
+
+Bu tahminler klinik yerleştirmek için kullanılırsa iki zarar mümkündür: (1) haritası boş olduğu için aslında hizmetsiz yerlerden kaynak çekmek, (2) kentleri 1 km tamponunun ötesindeki süre, ücret veya kaliteye bakmadan “düşük erişimli” damgalamak. Analiz gelirin erişim üzerindeki nedensel etkisini iddia etmeyecek ve yer seçim aracı olarak sunulmayacaktır.
+
+## Haftalık çalışma planı
+
+Bu bireysel bir projedir. Tüm görevler bana aittir. Plan 14 Aralık 2026 tarihinde güncellenmiştir; teslim tarihleri ders takvimine göre yeniden doğrulanmalıdır.
+
+| Görev | Sorumlu | Durum | Teslim | Öncelik | Özet |
+|-----------|---------|--------|-------|----------|---------|
+| Veri seti seçimi + yerel CSV | Zeynep | Tamamlandı | 2026-12-02 | Yüksek | TidyTuesday 2026-09-29 seçildi, `data/health.csv` eklendi. |
+| Öneriyi öğretim elemanına gönderme ve onay alma | Zeynep | Tamamlandı (14 Aralık) | 2026-12-14 | Yüksek | Modelleme öncesi onay alındı. |
+| EDA ve veri kalitesi incelemesi | Zeynep | Tamamlandı | 2026-12-15 | Yüksek | Eksiklik, dağılım, korelasyon ve gelir grubu karşılaştırmaları. |
+| Pipeline ve birim testlerini gözden geçirme | Zeynep | Tamamlandı | 2026-12-16 | Yüksek | 13 test geçti; eksikler medyan + bayraklarla işlendi. |
+| Regresyon, sınıflandırma, kümeleme ve hata incelemesi | Zeynep | Tamamlandı | 2026-12-17 | Yüksek | Rapor ve görsellerde gerçek test metrikleri yer alıyor; K duyarlılığı not edildi. |
+| Bilimsel / etik raporu sonlandırma | Zeynep | Tamamlandı | 2026-12-18 | Yüksek | `index.qmd` ve `report.md` sonuçlar, sınırlılıklar ve etik değerlendirme içeriyor. |
+| Slaytları hazırlama ve prova | Zeynep | Taslak hazır | 2026-12-20 | Orta | 7 içerik slaydı; kişisel kayıt ve prova bekliyor. |
+| Son kontroller, GitHub ve teslim | Zeynep | Kısmen tamamlandı | 2026-12-20 | Yüksek | Test, pylint ve Quarto render tamam; Classroom repo, peer review ve video bağlantısı eklenecek. |
+
